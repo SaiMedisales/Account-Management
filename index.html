@@ -44,7 +44,18 @@
     .table-wrap { overflow:auto; max-height:68vh; border:1px solid var(--line); border-radius:12px; background:#fff; }
     table { width:100%; min-width:760px; border-collapse:collapse; }
     th,td { padding:9px 10px; border-bottom:1px solid #edf0eb; text-align:left; white-space:nowrap; }
-    th { position:sticky; top:0; z-index:1; background:#f7f8f5; font-size:12px; text-transform:uppercase; color:var(--muted); }
+    th { position:sticky; top:0; z-index:2; background:#f7f8f5; font-size:12px; text-transform:uppercase; color:var(--muted); }
+    th.filter-open { z-index:10; }
+    .column-heading { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+    .filter-toggle { border:0; border-radius:4px; background:transparent; color:var(--muted); padding:3px 5px; font-size:11px; }
+    .filter-toggle:hover,.filter-toggle.active { background:var(--green-soft); color:var(--green); }
+    .column-menu { position:absolute; top:100%; left:0; z-index:5; width:250px; max-height:320px; overflow:auto; padding:10px; border:1px solid var(--line); border-radius:8px; background:#fff; box-shadow:0 6px 20px #0002; color:var(--ink); text-transform:none; font-size:13px; font-weight:400; }
+    .column-menu input[type="search"] { width:100%; height:32px; margin:0 0 8px; padding:0 8px; border:1px solid var(--line); border-radius:6px; }
+    .filter-option { display:flex; align-items:center; gap:8px; overflow:hidden; padding:5px 2px; cursor:pointer; }
+    .filter-option span { overflow:hidden; text-overflow:ellipsis; }
+    .filter-option[hidden] { display:none; }
+    .filter-menu-actions { display:flex; justify-content:space-between; gap:8px; margin-top:8px; padding-top:8px; border-top:1px solid var(--line); }
+    .filter-menu-actions button { border:0; background:none; color:var(--green); cursor:pointer; font:inherit; }
     td.description { max-width:320px; white-space:normal; }
     td.amount,td.balance { text-align:right; font-variant-numeric:tabular-nums; }
     .in { color:#067647; }.out { color:var(--red); }
@@ -116,7 +127,11 @@
           </div>
           <div class="table-wrap">
             <table>
-              <thead><tr><th>Date</th><th>Description</th><th style="text-align:right">Debit</th><th style="text-align:right">Credit</th><th style="text-align:right">Balance</th><th>Group</th><th>Remarks</th></tr></thead>
+              <thead><tr>
+                <th data-column="date">Date</th><th data-column="description">Description</th>
+                <th data-column="debit">Debit</th><th data-column="credit">Credit</th>
+                <th data-column="balance">Balance</th><th data-column="group">Group</th><th data-column="note">Remarks</th>
+              </tr></thead>
               <tbody id="rows"></tbody>
             </table>
           </div>
@@ -137,6 +152,12 @@
     let view = 'all';
     let financialYear = 'all';
     let shownTransactions = [];
+    let globalFilteredTransactions = [];
+    let columnFilters = {};
+    let activeColumnFilter = null;
+    let columnDraft = new Set();
+    let columnSearch = '';
+    const columnTitles = {date:'Date',description:'Description',debit:'Debit',credit:'Credit',balance:'Balance',group:'Group',note:'Remarks'};
 
     function load() {
       try {
@@ -294,6 +315,47 @@
       }
       throw new Error('Could not find Date and Amount or Debit/Credit columns in the CSV.');
     }
+    function columnValue(t,key){
+      if(key==='debit')return t.amount<0?(-t.amount).toFixed(2):'';
+      if(key==='credit')return t.amount>0?t.amount.toFixed(2):'';
+      if(key==='balance')return t.balance===null||t.balance===undefined?'':Number(t.balance).toFixed(2);
+      if(key==='group')return groups().find(g=>g.id===t.groupId)?.name||'';
+      if(key==='note')return t.note||'';
+      return t[key]||'';
+    }
+    function columnDisplay(key,value){
+      if(value==='')return '(Blanks)';
+      if(key==='date')return dateText(value);
+      if(['debit','credit','balance'].includes(key))return rupees(Number(value));
+      return value;
+    }
+    function columnCandidates(key){
+      return globalFilteredTransactions.filter(t=>Object.entries(columnFilters).every(([other,allowed])=>
+        other===key||allowed.has(columnValue(t,other))
+      ));
+    }
+    function renderColumnFilters(){
+      for(const th of document.querySelectorAll('thead th[data-column]')){
+        const key=th.dataset.column;
+        const candidates=columnCandidates(key);
+        const values=[...new Set(candidates.map(t=>columnValue(t,key)))].sort((a,b)=>a.localeCompare(b,undefined,{numeric:true,sensitivity:'base'}));
+        const active=activeColumnFilter===key;
+        const selected=active?columnDraft:(columnFilters[key]||new Set(values));
+        const shownValues=values.filter(value=>columnDisplay(key,value).toLowerCase().includes(columnSearch.toLowerCase()));
+        const menu=active?`<div class="column-menu" role="group" aria-label="Filter ${columnTitles[key]}">
+          <input type="search" class="column-search" data-column-search="${key}" value="${esc(columnSearch)}" placeholder="Search values" aria-label="Search ${columnTitles[key]} values">
+          <label class="filter-option"><input type="checkbox" data-select-all="${key}" ${selected.size===values.length?'checked':''}><span>(Select all)</span></label>
+          ${shownValues.map(value=>`<label class="filter-option"><input type="checkbox" data-filter-value="${esc(value)}" ${selected.has(value)?'checked':''}><span>${esc(columnDisplay(key,value))}</span></label>`).join('')||'<span class="muted">No values found</span>'}
+          <div class="filter-menu-actions"><button type="button" data-filter-action="clear">Clear</button><button type="button" data-filter-action="apply">Apply</button></div>
+        </div>`:'';
+        th.classList.toggle('filter-open',active);
+        th.innerHTML=`<div class="column-heading"><span>${columnTitles[key]}</span><button type="button" class="filter-toggle ${columnFilters[key]?'active':''}" data-filter-toggle="${key}" aria-label="Filter ${columnTitles[key]}" aria-expanded="${active}">▼</button></div>${menu}`;
+        if(active){
+          const selectAll=th.querySelector('[data-select-all]');
+          selectAll.indeterminate=selected.size>0&&selected.size<values.length;
+        }
+      }
+    }
     function render(){
       const G=groups();
       const T=txns();
@@ -312,7 +374,7 @@
       const search=$('#search').value.trim().toLowerCase(),from=$('#from').value,to=$('#to').value,direction=$('#direction').value;
       const minAmount=$('#minAmount').value===''?null:Number($('#minAmount').value);
       const maxAmount=$('#maxAmount').value===''?null:Number($('#maxAmount').value);
-      let filtered=yearTransactions.filter(t=>{
+      globalFilteredTransactions=yearTransactions.filter(t=>{
         if(view==='ungrouped'&&t.groupId)return false;
         if(view!=='all'&&view!== 'ungrouped'&&t.groupId!==view)return false;
         if(direction==='in'&&t.amount<=0)return false;if(direction==='out'&&t.amount>=0)return false;
@@ -320,7 +382,10 @@
         if(minAmount!==null&&Math.abs(t.amount)<minAmount)return false;
         if(maxAmount!==null&&Math.abs(t.amount)>maxAmount)return false;
         if(search&&!`${t.description} ${t.note||''}`.toLowerCase().includes(search))return false;return true;
-      }).sort((a,b)=>b.date.localeCompare(a.date));
+      });
+      renderColumnFilters();
+      let filtered=globalFilteredTransactions.filter(t=>Object.entries(columnFilters).every(([key,allowed])=>allowed.has(columnValue(t,key))))
+        .sort((a,b)=>b.date.localeCompare(a.date));
       shownTransactions=filtered;
       const inTotal=filtered.filter(t=>t.amount>0).reduce((s,t)=>s+t.amount,0);
       const outTotal=filtered.filter(t=>t.amount<0).reduce((s,t)=>s-t.amount,0);
@@ -416,6 +481,56 @@
       records.push({id:uid('group'),kind:'group',name,createdAt:new Date().toISOString()});save();input.value='';render();
     };
     $('#groups').onclick=e=>{const button=e.target.closest('[data-view]');if(button){view=button.dataset.view;render();}};
+    $('thead').onclick=e=>{
+      const toggle=e.target.closest('[data-filter-toggle]');
+      if(toggle){
+        const key=toggle.dataset.filterToggle;
+        if(activeColumnFilter===key){activeColumnFilter=null;columnSearch='';}
+        else{
+          activeColumnFilter=key;
+          columnSearch='';
+          const values=[...new Set(columnCandidates(key).map(t=>columnValue(t,key)))];
+          columnDraft=new Set(columnFilters[key]||values);
+        }
+        render();
+        return;
+      }
+      const action=e.target.closest('[data-filter-action]');
+      if(!action||!activeColumnFilter)return;
+      const key=activeColumnFilter;
+      if(action.dataset.filterAction==='clear'){
+        delete columnFilters[key];
+      }else{
+        const values=[...new Set(columnCandidates(key).map(t=>columnValue(t,key)))];
+        if(columnDraft.size===values.length)delete columnFilters[key];
+        else columnFilters[key]=new Set(columnDraft);
+      }
+      activeColumnFilter=null;columnSearch='';render();
+    };
+    $('thead').onchange=e=>{
+      const target=e.target;
+      if(target.matches('[data-select-all]')){
+        const key=target.dataset.selectAll;
+        columnDraft=target.checked?new Set([...new Set(columnCandidates(key).map(t=>columnValue(t,key))) ]):new Set();
+        render();
+      }else if(target.matches('[data-filter-value]')){
+        target.checked?columnDraft.add(target.dataset.filterValue):columnDraft.delete(target.dataset.filterValue);
+        render();
+      }
+    };
+    $('thead').oninput=e=>{
+      if(!e.target.matches('.column-search'))return;
+      columnSearch=e.target.value;
+      const query=columnSearch.toLowerCase();
+      for(const option of e.target.closest('.column-menu').querySelectorAll('.filter-option:not(:first-of-type)')){
+        option.hidden=!option.textContent.toLowerCase().includes(query);
+      }
+    };
+    document.addEventListener('click',e=>{
+      if(activeColumnFilter&&!e.target.closest('.column-menu,.filter-toggle')){
+        activeColumnFilter=null;columnSearch='';render();
+      }
+    });
     $('#financialYear').onchange=e=>{financialYear=e.target.value;render();};
     $('#rows').onchange=e=>{
       const row=txns().find(t=>t.id===e.target.dataset.id);
@@ -432,6 +547,7 @@
       $('#financialYear').value='all';
       financialYear='all';
       view='all';
+      columnFilters={};activeColumnFilter=null;columnSearch='';
       render();
     };
     for(const event of ['dragenter','dragover'])window.addEventListener(event,e=>{if([...e.dataTransfer.types].includes('Files')){e.preventDefault();$('#dropZone').classList.add('dragging');}});

@@ -14,7 +14,8 @@ Scanned image-only PDFs are not supported.
 
 - Choose a **Financial year** to show transactions for April through March. For example, `FY 2026-27` covers 1 April 2026 to 31 March 2027.
 - Filter by **Date from / Date to**, **Minimum amount**, and **Maximum amount**. Amount filters use the transaction size whether it is money in or money out.
-- Use **Clear filters** to reset the search, year, date, amount, direction, and group filters.
+- Use the small arrow beside a table heading to search and select exact values for that column, like a spreadsheet filter. You can apply filters to several columns at once.
+- Use **Clear filters** to reset the search, year, date, amount, direction, group, and column filters.
 - Add a transaction to a group from the **Group** column.
 - Add an explanation in the **Remarks** column. Remarks are searchable along with descriptions.
 - Choose **Excel (.xlsx)** or **PDF**, then select **Export shown** to export the transactions matching your current filters. Excel uses a save-location picker when your browser supports it; otherwise it downloads to the browser's Downloads folder. PDF opens the print dialog, where you can choose **Save as PDF** and select a save location.
