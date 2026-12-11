@@ -1,6 +1,7 @@
 # Statement Manager
 
 A small browser application for importing, searching and grouping bank statement transactions.
+Transactions are shown 100 per page by default to keep the table responsive; you can choose 50 or 250 per page.
 
 ## Supported files
 

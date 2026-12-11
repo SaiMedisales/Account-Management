@@ -56,6 +56,9 @@
     .filter-option[hidden] { display:none; }
     .filter-menu-actions { display:flex; justify-content:space-between; gap:8px; margin-top:8px; padding-top:8px; border-top:1px solid var(--line); }
     .filter-menu-actions button { border:0; background:none; color:var(--green); cursor:pointer; font:inherit; }
+    .pagination { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; padding:10px 12px; }
+    .page-controls { display:flex; align-items:center; gap:8px; }
+    .page-controls select { height:34px; border:1px solid var(--line); border-radius:8px; padding:0 8px; background:#fff; }
     td.description { max-width:320px; white-space:normal; }
     td.amount,td.balance { text-align:right; font-variant-numeric:tabular-nums; }
     .in { color:#067647; }.out { color:var(--red); }
@@ -135,6 +138,15 @@
               <tbody id="rows"></tbody>
             </table>
           </div>
+          <div class="pagination">
+            <span id="pageStatus" class="muted"></span>
+            <div class="page-controls">
+              <label class="muted" for="pageSize">Rows per page</label>
+              <select id="pageSize" aria-label="Rows per page"><option value="50">50</option><option value="100" selected>100</option><option value="250">250</option></select>
+              <button class="btn" id="previousPage" type="button">Previous</button>
+              <button class="btn" id="nextPage" type="button">Next</button>
+            </div>
+          </div>
         </div>
       </div>
     </section>
@@ -157,6 +169,8 @@
     let activeColumnFilter = null;
     let columnDraft = new Set();
     let columnSearch = '';
+    let currentPage = 1;
+    let searchTimer;
     const columnTitles = {date:'Date',description:'Description',debit:'Debit',credit:'Credit',balance:'Balance',group:'Group',note:'Remarks'};
 
     function load() {
@@ -337,11 +351,10 @@
     function renderColumnFilters(){
       for(const th of document.querySelectorAll('thead th[data-column]')){
         const key=th.dataset.column;
-        const candidates=columnCandidates(key);
-        const values=[...new Set(candidates.map(t=>columnValue(t,key)))].sort((a,b)=>a.localeCompare(b,undefined,{numeric:true,sensitivity:'base'}));
         const active=activeColumnFilter===key;
-        const selected=active?columnDraft:(columnFilters[key]||new Set(values));
-        const shownValues=values.filter(value=>columnDisplay(key,value).toLowerCase().includes(columnSearch.toLowerCase()));
+        const values=active?[...new Set(columnCandidates(key).map(t=>columnValue(t,key)))].sort((a,b)=>a.localeCompare(b,undefined,{numeric:true,sensitivity:'base'})):[];
+        const selected=active?columnDraft:new Set();
+        const shownValues=active?values.filter(value=>columnDisplay(key,value).toLowerCase().includes(columnSearch.toLowerCase())):[];
         const menu=active?`<div class="column-menu" role="group" aria-label="Filter ${columnTitles[key]}">
           <input type="search" class="column-search" data-column-search="${key}" value="${esc(columnSearch)}" placeholder="Search values" aria-label="Search ${columnTitles[key]} values">
           <label class="filter-option"><input type="checkbox" data-select-all="${key}" ${selected.size===values.length?'checked':''}><span>(Select all)</span></label>
@@ -360,7 +373,6 @@
       const G=groups();
       const T=txns();
       $('#empty').hidden=T.length>0; $('#workspace').hidden=T.length===0;
-      updateStorageStatus();
       const years=[...new Set(T.map(t=>fyOf(t.date)).filter(Boolean))].sort().reverse();
       if(financialYear==='all'&&!$('#financialYear').dataset.initialized){
         financialYear=years.includes(currentFY())?currentFY():years[0]||'all';
@@ -387,16 +399,26 @@
       let filtered=globalFilteredTransactions.filter(t=>Object.entries(columnFilters).every(([key,allowed])=>allowed.has(columnValue(t,key))))
         .sort((a,b)=>b.date.localeCompare(a.date));
       shownTransactions=filtered;
+      const pageSize=Number($('#pageSize').value)||100;
+      const totalPages=Math.max(1,Math.ceil(filtered.length/pageSize));
+      currentPage=Math.min(currentPage,totalPages);
+      const firstIndex=(currentPage-1)*pageSize;
+      const pageRows=filtered.slice(firstIndex,firstIndex+pageSize);
       const inTotal=filtered.filter(t=>t.amount>0).reduce((s,t)=>s+t.amount,0);
       const outTotal=filtered.filter(t=>t.amount<0).reduce((s,t)=>s-t.amount,0);
       const netTotal=inTotal-outTotal;
       $('#stats').innerHTML=`<div class="card stat">Transactions<b>${filtered.length}</b></div><div class="card stat">Money in<b class="in">${rupees(inTotal)}</b></div><div class="card stat">Money out<b class="out">${rupees(-outTotal)}</b></div><div class="card stat">Net<b class="${netTotal<0?'out':'in'}">${rupees(netTotal)}</b></div>`;
-      $('#groups').innerHTML=`<button class="group ${view==='all'?'active':''}" data-view="all"><span class="group-name">All transactions</span></button><button class="group ${view==='ungrouped'?'active':''}" data-view="ungrouped"><span class="group-name">Ungrouped</span></button>`+G.map(g=>`<button class="group ${view===g.id?'active':''}" data-view="${esc(g.id)}"><span class="group-name">${esc(g.name)}</span><span class="muted">${yearTransactions.filter(t=>t.groupId===g.id).length}</span></button>`).join('');
-      $('#rows').innerHTML=filtered.map(t=>{
+      const groupCounts=new Map();
+      for(const t of yearTransactions)if(t.groupId)groupCounts.set(t.groupId,(groupCounts.get(t.groupId)||0)+1);
+      $('#groups').innerHTML=`<button class="group ${view==='all'?'active':''}" data-view="all"><span class="group-name">All transactions</span></button><button class="group ${view==='ungrouped'?'active':''}" data-view="ungrouped"><span class="group-name">Ungrouped</span></button>`+G.map(g=>`<button class="group ${view===g.id?'active':''}" data-view="${esc(g.id)}"><span class="group-name">${esc(g.name)}</span><span class="muted">${groupCounts.get(g.id)||0}</span></button>`).join('');
+      $('#rows').innerHTML=pageRows.map(t=>{
         const options=G.map(g=>`<option value="${esc(g.id)}" ${t.groupId===g.id?'selected':''}>${esc(g.name)}</option>`).join('');
         return `<tr><td>${esc(dateText(t.date))}</td><td class="description">${esc(t.description)}</td><td class="amount out">${t.amount<0?rupees(t.amount):''}</td><td class="amount in">${t.amount>0?rupees(t.amount):''}</td><td class="balance">${t.balance===null||t.balance===undefined?'':rupees(t.balance)}</td><td><select class="gsel" data-id="${esc(t.id)}" aria-label="Group"><option value="">No group</option>${options}</select></td><td><input class="remark" data-id="${esc(t.id)}" value="${esc(t.note||'')}" maxlength="200" placeholder="Add remark" aria-label="Remark"></td></tr>`;
       }).join('')||'<tr><td colspan="7" style="text-align:center;padding:36px">No transactions match these filters.</td></tr>';
       $('#count').textContent=`Showing ${filtered.length} of ${yearTransactions.length} in selected year`;
+      $('#pageStatus').textContent=filtered.length?`Rows ${firstIndex+1}-${Math.min(firstIndex+pageRows.length,filtered.length)} of ${filtered.length}`:'No rows to display';
+      $('#previousPage').disabled=currentPage===1;
+      $('#nextPage').disabled=currentPage===totalPages;
     }
     function backup(){
       if(!records.length){toast('There is nothing to back up yet.');return;}
@@ -480,7 +502,7 @@
       if(groups().some(g=>g.name.toLowerCase()===name.toLowerCase())){toast('That group already exists.','error');return;}
       records.push({id:uid('group'),kind:'group',name,createdAt:new Date().toISOString()});save();input.value='';render();
     };
-    $('#groups').onclick=e=>{const button=e.target.closest('[data-view]');if(button){view=button.dataset.view;render();}};
+    $('#groups').onclick=e=>{const button=e.target.closest('[data-view]');if(button){view=button.dataset.view;currentPage=1;render();}};
     $('thead').onclick=e=>{
       const toggle=e.target.closest('[data-filter-toggle]');
       if(toggle){
@@ -505,7 +527,7 @@
         if(columnDraft.size===values.length)delete columnFilters[key];
         else columnFilters[key]=new Set(columnDraft);
       }
-      activeColumnFilter=null;columnSearch='';render();
+      activeColumnFilter=null;columnSearch='';currentPage=1;render();
     };
     $('thead').onchange=e=>{
       const target=e.target;
@@ -531,7 +553,7 @@
         activeColumnFilter=null;columnSearch='';render();
       }
     });
-    $('#financialYear').onchange=e=>{financialYear=e.target.value;render();};
+    $('#financialYear').onchange=e=>{financialYear=e.target.value;currentPage=1;render();};
     $('#rows').onchange=e=>{
       const row=txns().find(t=>t.id===e.target.dataset.id);
       if(!row)return;
@@ -539,8 +561,15 @@
       if(e.target.matches('.remark'))row.note=e.target.value.trim();
       save();render();
     };
-    for(const id of ['search','from','to','minAmount','maxAmount','direction'])$('#'+id).oninput=render;
-    $('#financialYear').oninput=render;
+    $('#search').oninput=()=>{
+      clearTimeout(searchTimer);
+      searchTimer=setTimeout(()=>{currentPage=1;render();},180);
+    };
+    for(const id of ['from','to','minAmount','maxAmount'])$('#'+id).oninput=()=>{currentPage=1;render();};
+    $('#direction').onchange=()=>{currentPage=1;render();};
+    $('#pageSize').onchange=()=>{currentPage=1;render();};
+    $('#previousPage').onclick=()=>{if(currentPage>1){currentPage--;render();}};
+    $('#nextPage').onclick=()=>{currentPage++;render();};
     $('#clearFilters').onclick=()=>{
       for(const id of ['search','from','to','minAmount','maxAmount'])$('#'+id).value='';
       $('#direction').value='all';
@@ -548,6 +577,7 @@
       financialYear='all';
       view='all';
       columnFilters={};activeColumnFilter=null;columnSearch='';
+      currentPage=1;
       render();
     };
     for(const event of ['dragenter','dragover'])window.addEventListener(event,e=>{if([...e.dataTransfer.types].includes('Files')){e.preventDefault();$('#dropZone').classList.add('dragging');}});
