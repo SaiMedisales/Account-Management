@@ -22,6 +22,7 @@ Scanned image-only PDFs are not supported.
 - Tick transaction checkboxes to select one or more rows, including rows on different pages. Choose a group in the bulk-action bar and click **Assign group** to assign them together.
 - Add an explanation in the **Remarks** column. Remarks are searchable along with descriptions.
 - Choose **Excel (.xlsx)** or **PDF**, then select **Export shown** to export the transactions matching your current filters. Excel uses a save-location picker when your browser supports it; otherwise it downloads to the browser's Downloads folder. PDF opens the print dialog, where you can choose **Save as PDF** and select a save location.
+- Select a group from the **Group** filter or the Groups list, then choose **Print shown** to print all matching transactions in that group across every table page.
 
 ## Use the app
 

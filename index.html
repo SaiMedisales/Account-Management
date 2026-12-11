@@ -116,6 +116,9 @@
             <select id="financialYear" aria-label="Financial year">
               <option value="all">All financial years</option>
             </select>
+            <select id="groupFilter" aria-label="Filter transactions by group">
+              <option value="all">All groups</option>
+            </select>
             <select id="direction" aria-label="Transaction direction">
               <option value="all">All transactions</option><option value="in">Money in</option><option value="out">Money out</option>
             </select>
@@ -123,6 +126,7 @@
               <option value="xlsx">Excel (.xlsx)</option><option value="pdf">PDF</option>
             </select>
             <button class="btn" id="exportBtn" type="button">Export shown</button>
+            <button class="btn" id="printBtn" type="button">Print shown</button>
             <span id="count" class="muted"></span>
           </div>
           <div class="filter-row" aria-label="Transaction filters">
@@ -388,6 +392,9 @@
       const transactionIds=new Set(T.map(t=>t.id));
       for(const id of selectedTransactions)if(!transactionIds.has(id))selectedTransactions.delete(id);
       $('#empty').hidden=T.length>0; $('#workspace').hidden=T.length===0;
+      if(view!=='all'&&view!=='ungrouped'&&!G.some(g=>g.id===view))view='all';
+      $('#groupFilter').innerHTML='<option value="all">All groups</option><option value="ungrouped">Ungrouped</option>'+G.map(g=>`<option value="${esc(g.id)}">${esc(g.name)}</option>`).join('');
+      $('#groupFilter').value=view;
       const years=[...new Set(T.map(t=>fyOf(t.date)).filter(Boolean))].sort().reverse();
       if(financialYear==='all'&&!$('#financialYear').dataset.initialized){
         financialYear=years.includes(currentFY())?currentFY():years[0]||'all';
@@ -505,9 +512,10 @@
       const popup=window.open('','_blank');
       if(!popup){toast('Your browser blocked the PDF window. Allow pop-ups for this site and try again.','error');return;}
       const rows=exportRows().map(r=>`<tr><td>${esc(dateText(r.Date))}</td><td>${esc(r.Description)}</td><td class="number">${r.Debit===''?'':esc(rupees(r.Debit))}</td><td class="number">${r.Credit===''?'':esc(rupees(r.Credit))}</td><td class="number">${r.Balance===''?'':esc(rupees(r.Balance))}</td><td>${esc(r.Group)}</td><td>${esc(r.Remarks)}</td></tr>`).join('');
+      const selectedGroup=view==='all'?'All groups':view==='ungrouped'?'Ungrouped':groups().find(g=>g.id===view)?.name||'Selected group';
       popup.document.write(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Statement transactions</title><style>
         @page{size:landscape;margin:12mm}body{font:12px/1.4 Arial,sans-serif;color:#172033}h1{font-size:20px;margin:0 0 4px}p{color:#555;margin:0 0 16px}table{width:100%;border-collapse:collapse}th,td{border:1px solid #ccd2ce;padding:6px;text-align:left;vertical-align:top}th{background:#eef1ed}.number{text-align:right;white-space:nowrap}td:nth-child(2),td:last-child{white-space:normal;min-width:120px}@media print{tr{break-inside:avoid}}
-      </style></head><body><h1>Statement Manager — Transactions</h1><p>${esc(shownTransactions.length)} transaction(s) matching current filters · Generated ${esc(new Date().toLocaleDateString('en-IN'))}</p><table><thead><tr><th>Date</th><th>Description</th><th>Debit</th><th>Credit</th><th>Balance</th><th>Group</th><th>Remarks</th></tr></thead><tbody>${rows}</tbody></table><script>window.onload=()=>{window.focus();window.print();};<\/script></body></html>`);
+      </style></head><body><h1>Statement Manager — Transactions</h1><p>Group: ${esc(selectedGroup)} · ${esc(shownTransactions.length)} transaction(s) matching current filters · Generated ${esc(new Date().toLocaleDateString('en-IN'))}</p><table><thead><tr><th>Date</th><th>Description</th><th>Debit</th><th>Credit</th><th>Balance</th><th>Group</th><th>Remarks</th></tr></thead><tbody>${rows}</tbody></table><script>window.onload=()=>{window.focus();window.print();};<\/script></body></html>`);
       popup.document.close();
     }
     async function restore(file){
@@ -524,6 +532,7 @@
     $('#importBtn').onclick=$('#chooseBtn').onclick=()=>$('#fileInput').click();
     $('#backupBtn').onclick=backup;$('#restoreBtn').onclick=()=>$('#restoreInput').click();
     $('#exportBtn').onclick=()=>$('#exportFormat').value==='pdf'?exportPdf():exportExcel();
+    $('#printBtn').onclick=exportPdf;
     $('#fileInput').onchange=e=>{importFile(e.target.files[0]);e.target.value='';};
     $('#restoreInput').onchange=e=>{restore(e.target.files[0]);e.target.value='';};
     $('#groupForm').onsubmit=e=>{
@@ -532,6 +541,7 @@
       records.push({id:uid('group'),kind:'group',name,createdAt:new Date().toISOString()});save();input.value='';render();
     };
     $('#groups').onclick=e=>{const button=e.target.closest('[data-view]');if(button){view=button.dataset.view;currentPage=1;render();}};
+    $('#groupFilter').onchange=e=>{view=e.target.value;currentPage=1;render();};
     $('#bulkGroup').onchange=()=>{$('#assignSelected').disabled=!selectedTransactions.size||!$('#bulkGroup').value;};
     $('#assignSelected').onclick=()=>{
       const groupId=$('#bulkGroup').value;
