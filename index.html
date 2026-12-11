@@ -101,6 +101,10 @@
             <select id="direction" aria-label="Transaction direction">
               <option value="all">All transactions</option><option value="in">Money in</option><option value="out">Money out</option>
             </select>
+            <select id="exportFormat" aria-label="Export format">
+              <option value="xlsx">Excel (.xlsx)</option><option value="pdf">PDF</option>
+            </select>
+            <button class="btn" id="exportBtn" type="button">Export shown</button>
             <span id="count" class="muted"></span>
           </div>
           <div class="filter-row" aria-label="Transaction filters">
@@ -132,6 +136,7 @@
     let records = load();
     let view = 'all';
     let financialYear = 'all';
+    let shownTransactions = [];
 
     function load() {
       try {
@@ -316,6 +321,7 @@
         if(maxAmount!==null&&Math.abs(t.amount)>maxAmount)return false;
         if(search&&!`${t.description} ${t.note||''}`.toLowerCase().includes(search))return false;return true;
       }).sort((a,b)=>b.date.localeCompare(a.date));
+      shownTransactions=filtered;
       const inTotal=filtered.filter(t=>t.amount>0).reduce((s,t)=>s+t.amount,0);
       const outTotal=filtered.filter(t=>t.amount<0).reduce((s,t)=>s-t.amount,0);
       const netTotal=inTotal-outTotal;
@@ -334,6 +340,60 @@
       const link=document.createElement('a');link.href=url;link.download=`statement-manager-backup-${new Date().toISOString().slice(0,10)}.json`;link.click();
       setTimeout(()=>URL.revokeObjectURL(url),1000);toast(`Backup created with ${records.length} records.`,'success');
     }
+    async function saveExport(blob, filename, mimeType, extension, description) {
+      if(window.showSaveFilePicker&&window.isSecureContext){
+        try{
+          const handle=await window.showSaveFilePicker({
+            suggestedName:filename,
+            types:[{description,accept:{[mimeType]:[extension]}}]
+          });
+          const writable=await handle.createWritable();
+          await writable.write(blob);
+          await writable.close();
+          toast(`Saved ${handle.name}.`,'success');
+          return;
+        }catch(error){
+          if(error.name==='AbortError')return;
+          toast(`Could not save the export: ${error.message}`,'error');
+          return;
+        }
+      }
+      const url=URL.createObjectURL(blob);
+      const link=document.createElement('a');link.href=url;link.download=filename;link.click();
+      setTimeout(()=>URL.revokeObjectURL(url),1000);
+      toast(`Downloaded ${filename}. Check your browser's Downloads folder.`, 'success');
+    }
+    function exportRows() {
+      return shownTransactions.map(t=>({
+        Date:t.date,
+        Description:t.description,
+        Debit:t.amount<0?-t.amount:'',
+        Credit:t.amount>0?t.amount:'',
+        Balance:t.balance??'',
+        Group:groups().find(g=>g.id===t.groupId)?.name||'',
+        Remarks:t.note||''
+      }));
+    }
+    async function exportExcel() {
+      if(!shownTransactions.length){toast('There are no transactions to export with these filters.');return;}
+      if(!window.XLSX){toast('The Excel writer did not load. Check your internet connection and try again.','error');return;}
+      const sheet=XLSX.utils.json_to_sheet(exportRows());
+      const workbook=XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(workbook,sheet,'Transactions');
+      const data=XLSX.write(workbook,{bookType:'xlsx',type:'array'});
+      const blob=new Blob([data],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
+      await saveExport(blob,`statement-transactions-${new Date().toISOString().slice(0,10)}.xlsx`,blob.type,'.xlsx','Excel workbook');
+    }
+    function exportPdf() {
+      if(!shownTransactions.length){toast('There are no transactions to export with these filters.');return;}
+      const popup=window.open('','_blank');
+      if(!popup){toast('Your browser blocked the PDF window. Allow pop-ups for this site and try again.','error');return;}
+      const rows=exportRows().map(r=>`<tr><td>${esc(dateText(r.Date))}</td><td>${esc(r.Description)}</td><td class="number">${r.Debit===''?'':esc(rupees(r.Debit))}</td><td class="number">${r.Credit===''?'':esc(rupees(r.Credit))}</td><td class="number">${r.Balance===''?'':esc(rupees(r.Balance))}</td><td>${esc(r.Group)}</td><td>${esc(r.Remarks)}</td></tr>`).join('');
+      popup.document.write(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Statement transactions</title><style>
+        @page{size:landscape;margin:12mm}body{font:12px/1.4 Arial,sans-serif;color:#172033}h1{font-size:20px;margin:0 0 4px}p{color:#555;margin:0 0 16px}table{width:100%;border-collapse:collapse}th,td{border:1px solid #ccd2ce;padding:6px;text-align:left;vertical-align:top}th{background:#eef1ed}.number{text-align:right;white-space:nowrap}td:nth-child(2),td:last-child{white-space:normal;min-width:120px}@media print{tr{break-inside:avoid}}
+      </style></head><body><h1>Statement Manager — Transactions</h1><p>${esc(shownTransactions.length)} transaction(s) matching current filters · Generated ${esc(new Date().toLocaleDateString('en-IN'))}</p><table><thead><tr><th>Date</th><th>Description</th><th>Debit</th><th>Credit</th><th>Balance</th><th>Group</th><th>Remarks</th></tr></thead><tbody>${rows}</tbody></table><script>window.onload=()=>{window.focus();window.print();};<\/script></body></html>`);
+      popup.document.close();
+    }
     async function restore(file){
       if(!file)return;
       try{
@@ -347,6 +407,7 @@
 
     $('#importBtn').onclick=$('#chooseBtn').onclick=()=>$('#fileInput').click();
     $('#backupBtn').onclick=backup;$('#restoreBtn').onclick=()=>$('#restoreInput').click();
+    $('#exportBtn').onclick=()=>$('#exportFormat').value==='pdf'?exportPdf():exportExcel();
     $('#fileInput').onchange=e=>{importFile(e.target.files[0]);e.target.value='';};
     $('#restoreInput').onchange=e=>{restore(e.target.files[0]);e.target.value='';};
     $('#groupForm').onsubmit=e=>{
