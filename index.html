@@ -51,6 +51,9 @@
     .filter-toggle { border:0; border-radius:4px; background:transparent; color:var(--muted); padding:3px 5px; font-size:11px; }
     .filter-toggle:hover,.filter-toggle.active { background:var(--green-soft); color:var(--green); }
     .column-menu { position:absolute; top:100%; left:0; z-index:5; width:250px; max-height:320px; overflow:auto; padding:10px; border:1px solid var(--line); border-radius:8px; background:#fff; box-shadow:0 6px 20px #0002; color:var(--ink); text-transform:none; font-size:13px; font-weight:400; }
+    .filter-sort { display:grid; gap:4px; margin-bottom:8px; padding-bottom:8px; border-bottom:1px solid var(--line); }
+    .filter-sort button { border:0; border-radius:5px; background:transparent; padding:6px; color:var(--ink); text-align:left; cursor:pointer; font:inherit; }
+    .filter-sort button:hover,.filter-sort button.active { background:var(--green-soft); color:var(--green); }
     .column-menu input[type="search"] { width:100%; height:32px; margin:0 0 8px; padding:0 8px; border:1px solid var(--line); border-radius:6px; }
     .filter-option { display:flex; align-items:center; gap:8px; overflow:hidden; padding:5px 2px; cursor:pointer; }
     .filter-option span { overflow:hidden; text-overflow:ellipsis; }
@@ -63,6 +66,8 @@
     .bulk-bar { display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:12px; padding:10px 12px; border-radius:10px; background:var(--ink); color:#fff; }
     .bulk-bar select { height:34px; max-width:240px; border:0; border-radius:6px; padding:0 8px; background:#fff; }
     .select-column { width:38px; text-align:center; }
+    tbody tr.selected td { background:#dcecff; }
+    tbody tr.selected:hover td { background:#c9e2ff; }
     td.description { max-width:320px; white-space:normal; }
     td.amount,td.balance { text-align:right; font-variant-numeric:tabular-nums; }
     .in { color:#067647; }.out { color:var(--red); }
@@ -188,6 +193,7 @@
     let currentPage = 1;
     let searchTimer;
     const selectedTransactions = new Set();
+    let sort = {key:'date',dir:'desc'};
     const columnTitles = {date:'Date',description:'Description',debit:'Debit',credit:'Credit',balance:'Balance',group:'Group',note:'Remarks'};
 
     function load() {
@@ -360,6 +366,12 @@
       if(['debit','credit','balance'].includes(key))return rupees(Number(value));
       return value;
     }
+    function sortValue(t,key){
+      if(key==='debit')return t.amount<0?-t.amount:null;
+      if(key==='credit')return t.amount>0?t.amount:null;
+      if(key==='balance')return t.balance===null||t.balance===undefined?null:Number(t.balance);
+      return t.date||'';
+    }
     function columnCandidates(key){
       return globalFilteredTransactions.filter(t=>Object.entries(columnFilters).every(([other,allowed])=>
         other===key||allowed.has(columnValue(t,other))
@@ -372,14 +384,20 @@
         const values=active?[...new Set(columnCandidates(key).map(t=>columnValue(t,key)))].sort((a,b)=>a.localeCompare(b,undefined,{numeric:true,sensitivity:'base'})):[];
         const selected=active?columnDraft:new Set();
         const shownValues=active?values.filter(value=>columnDisplay(key,value).toLowerCase().includes(columnSearch.toLowerCase())):[];
+        const sortMenu=['date','debit','credit','balance'].includes(key)?`<div class="filter-sort">
+            <button type="button" class="${sort.key===key&&sort.dir==='asc'?'active':''}" data-sort-key="${key}" data-sort-direction="asc">Sort ascending ↑</button>
+            <button type="button" class="${sort.key===key&&sort.dir==='desc'?'active':''}" data-sort-key="${key}" data-sort-direction="desc">Sort descending ↓</button>
+          </div>`:'';
         const menu=active?`<div class="column-menu" role="group" aria-label="Filter ${columnTitles[key]}">
+          ${sortMenu}
           <input type="search" class="column-search" data-column-search="${key}" value="${esc(columnSearch)}" placeholder="Search values" aria-label="Search ${columnTitles[key]} values">
           <label class="filter-option"><input type="checkbox" data-select-all="${key}" ${selected.size===values.length?'checked':''}><span>(Select all)</span></label>
           ${shownValues.map(value=>`<label class="filter-option"><input type="checkbox" data-filter-value="${esc(value)}" ${selected.has(value)?'checked':''}><span>${esc(columnDisplay(key,value))}</span></label>`).join('')||'<span class="muted">No values found</span>'}
           <div class="filter-menu-actions"><button type="button" data-filter-action="clear">Clear</button><button type="button" data-filter-action="apply">Apply</button></div>
         </div>`:'';
         th.classList.toggle('filter-open',active);
-        th.innerHTML=`<div class="column-heading"><span>${columnTitles[key]}</span><button type="button" class="filter-toggle ${columnFilters[key]?'active':''}" data-filter-toggle="${key}" aria-label="Filter ${columnTitles[key]}" aria-expanded="${active}">▼</button></div>${menu}`;
+        const sortIndicator=sort.key===key?(sort.dir==='asc'?' ↑':' ↓'):'';
+        th.innerHTML=`<div class="column-heading"><span>${columnTitles[key]}${sortIndicator}</span><button type="button" class="filter-toggle ${columnFilters[key]?'active':''}" data-filter-toggle="${key}" aria-label="Filter ${columnTitles[key]}" aria-expanded="${active}">▼</button></div>${menu}`;
         if(active){
           const selectAll=th.querySelector('[data-select-all]');
           selectAll.indeterminate=selected.size>0&&selected.size<values.length;
@@ -419,7 +437,13 @@
       });
       renderColumnFilters();
       let filtered=globalFilteredTransactions.filter(t=>Object.entries(columnFilters).every(([key,allowed])=>allowed.has(columnValue(t,key))))
-        .sort((a,b)=>b.date.localeCompare(a.date));
+        .sort((a,b)=>{
+          const x=sortValue(a,sort.key),y=sortValue(b,sort.key);
+          if(x===null||x==='')return y===null||y===''?a.id.localeCompare(b.id):1;
+          if(y===null||y==='')return -1;
+          const order=typeof x==='number'&&typeof y==='number'?x-y:String(x).localeCompare(String(y),undefined,{numeric:true,sensitivity:'base'});
+          return order*(sort.dir==='asc'?1:-1)||a.id.localeCompare(b.id);
+        });
       shownTransactions=filtered;
       const pageSize=Number($('#pageSize').value)||100;
       const totalPages=Math.max(1,Math.ceil(filtered.length/pageSize));
@@ -436,7 +460,7 @@
       renderBulkActions(G);
       $('#rows').innerHTML=pageRows.map(t=>{
         const options=G.map(g=>`<option value="${esc(g.id)}" ${t.groupId===g.id?'selected':''}>${esc(g.name)}</option>`).join('');
-        return `<tr><td class="select-column"><input type="checkbox" class="txn-select" data-id="${esc(t.id)}" ${selectedTransactions.has(t.id)?'checked':''} aria-label="Select ${esc(t.description)}"></td><td>${esc(dateText(t.date))}</td><td class="description">${esc(t.description)}</td><td class="amount out">${t.amount<0?rupees(t.amount):''}</td><td class="amount in">${t.amount>0?rupees(t.amount):''}</td><td class="balance">${t.balance===null||t.balance===undefined?'':rupees(t.balance)}</td><td><select class="gsel" data-id="${esc(t.id)}" aria-label="Group"><option value="">No group</option>${options}</select></td><td><input class="remark" data-id="${esc(t.id)}" value="${esc(t.note||'')}" maxlength="200" placeholder="Add remark" aria-label="Remark"></td></tr>`;
+        return `<tr class="${selectedTransactions.has(t.id)?'selected':''}"><td class="select-column"><input type="checkbox" class="txn-select" data-id="${esc(t.id)}" ${selectedTransactions.has(t.id)?'checked':''} aria-label="Select ${esc(t.description)}"></td><td>${esc(dateText(t.date))}</td><td class="description">${esc(t.description)}</td><td class="amount out">${t.amount<0?rupees(t.amount):''}</td><td class="amount in">${t.amount>0?rupees(t.amount):''}</td><td class="balance">${t.balance===null||t.balance===undefined?'':rupees(t.balance)}</td><td><select class="gsel" data-id="${esc(t.id)}" aria-label="Group"><option value="">No group</option>${options}</select></td><td><input class="remark" data-id="${esc(t.id)}" value="${esc(t.note||'')}" maxlength="200" placeholder="Add remark" aria-label="Remark"></td></tr>`;
       }).join('')||'<tr><td colspan="8" style="text-align:center;padding:36px">No transactions match these filters.</td></tr>';
       const pageSelected=pageRows.filter(t=>selectedTransactions.has(t.id)).length;
       const selectPage=$('#selectPage');
@@ -562,6 +586,12 @@
     };
     $('#clearSelection').onclick=()=>{selectedTransactions.clear();render();};
     $('thead').onclick=e=>{
+      const sortButton=e.target.closest('[data-sort-key]');
+      if(sortButton){
+        sort={key:sortButton.dataset.sortKey,dir:sortButton.dataset.sortDirection};
+        activeColumnFilter=null;columnSearch='';currentPage=1;render();
+        return;
+      }
       const toggle=e.target.closest('[data-filter-toggle]');
       if(toggle){
         const key=toggle.dataset.filterToggle;
