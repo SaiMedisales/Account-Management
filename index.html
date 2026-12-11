@@ -1,0 +1,329 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Import and organise bank statement transactions privately in your browser.">
+  <title>Statement Manager</title>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <style>
+    :root { --bg:#f4f5f2; --panel:#fff; --ink:#172033; --muted:#697386; --line:#dde1dc; --green:#08756e; --green-soft:#e7f3f1; --red:#b42318; --amber:#b54708; }
+    * { box-sizing:border-box; }
+    body { margin:0; font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif; color:var(--ink); background:var(--bg); }
+    button,input,select { font:inherit; }
+    button { cursor:pointer; }
+    [hidden] { display:none!important; }
+    header { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:18px 24px; background:var(--panel); border-bottom:1px solid var(--line); }
+    h1 { margin:0; font-size:22px; } h2 { margin:0 0 8px; } p { margin:0; }
+    .sub,.muted { color:var(--muted); }
+    .actions { display:flex; gap:8px; flex-wrap:wrap; }
+    .btn { min-height:36px; padding:7px 12px; border:1px solid var(--line); border-radius:8px; background:#fff; }
+    .btn.primary { color:#fff; border-color:var(--green); background:var(--green); }
+    .btn.danger { color:var(--red); }
+    .btn:focus-visible,input:focus-visible,select:focus-visible { outline:3px solid #97cbc6; outline-offset:2px; }
+    main { max-width:1400px; margin:auto; padding:20px 24px 40px; }
+    .stats { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; margin-bottom:16px; }
+    .card { background:var(--panel); border:1px solid var(--line); border-radius:12px; }
+    .stat { padding:14px 16px; }.stat b { display:block; margin-top:4px; font-size:20px; }
+    .toolbar { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:12px; }
+    .toolbar input,.toolbar select { height:36px; border:1px solid var(--line); border-radius:8px; background:#fff; padding:0 10px; }
+    #search { flex:1 1 220px; }
+    .layout { display:grid; grid-template-columns:230px minmax(0,1fr); gap:16px; }
+    .side { padding:12px; }.side h2 { padding:4px 6px; font-size:13px; text-transform:uppercase; color:var(--muted); }
+    .group { display:flex; align-items:center; gap:8px; width:100%; border:0; border-radius:8px; background:transparent; padding:9px 8px; text-align:left; }
+    .group:hover,.group.active { background:var(--green-soft); }
+    .group-name { flex:1; overflow:hidden; text-overflow:ellipsis; }
+    .add-group { display:flex; gap:8px; margin-top:10px; }.add-group input { min-width:0; flex:1; height:36px; border:1px solid var(--line); border-radius:8px; padding:0 8px; }
+    .table-wrap { overflow:auto; max-height:68vh; border:1px solid var(--line); border-radius:12px; background:#fff; }
+    table { width:100%; min-width:760px; border-collapse:collapse; }
+    th,td { padding:9px 10px; border-bottom:1px solid #edf0eb; text-align:left; white-space:nowrap; }
+    th { position:sticky; top:0; z-index:1; background:#f7f8f5; font-size:12px; text-transform:uppercase; color:var(--muted); }
+    td.description { max-width:320px; white-space:normal; }
+    td.amount,td.balance { text-align:right; font-variant-numeric:tabular-nums; }
+    .in { color:#067647; }.out { color:var(--red); }
+    select.gsel { max-width:180px; height:32px; border:1px solid transparent; border-radius:6px; background:transparent; }
+    .empty { min-height:420px; display:grid; place-items:center; text-align:center; }
+    .drop { max-width:520px; border:2px dashed #bbc2b7; border-radius:16px; padding:44px 24px; background:#fff; }
+    .drop.dragging { border-color:var(--green); background:var(--green-soft); }
+    #toasts { position:fixed; right:16px; bottom:16px; z-index:20; display:grid; gap:8px; }
+    .toast { max-width:420px; color:#fff; background:var(--ink); border-radius:9px; padding:11px 13px; box-shadow:0 8px 24px #0002; }
+    .toast.error { background:#7a271a; }.toast.success { background:#085d3a; }
+    #storageWarning { display:none; margin:0 24px; padding:10px 14px; color:#713b12; background:#fff3e4; border-bottom:1px solid #efcda8; }
+    @media (max-width:850px) { .layout { grid-template-columns:1fr; }.stats { grid-template-columns:repeat(2,minmax(0,1fr)); } header { align-items:flex-start; }.actions { justify-content:flex-end; } }
+  </style>
+</head>
+<body>
+  <header>
+    <div><h1>Statement Manager</h1><p class="sub">Import and organise bank transactions in this browser.</p></div>
+    <div class="actions">
+      <span id="storage" class="sub"></span>
+      <button class="btn" id="backupBtn">Back up</button>
+      <button class="btn" id="restoreBtn">Restore</button>
+      <button class="btn primary" id="importBtn">Import statement</button>
+    </div>
+  </header>
+  <div id="storageWarning"></div>
+  <input id="fileInput" type="file" accept=".csv,.xlsx,.xls,.pdf" hidden>
+  <input id="restoreInput" type="file" accept=".json,application/json" hidden>
+
+  <main>
+    <section id="empty" class="empty">
+      <div id="dropZone" class="drop">
+        <h2>Drop a bank statement here</h2>
+        <p class="muted">Excel, CSV or text-based PDF</p><br>
+        <button class="btn primary" id="chooseBtn">Choose a file</button>
+      </div>
+    </section>
+
+    <section id="workspace" hidden>
+      <div class="stats" id="stats"></div>
+      <div class="layout">
+        <aside class="card side">
+          <h2>Groups</h2><div id="groups"></div>
+          <form class="add-group" id="groupForm">
+            <input id="groupName" maxlength="40" placeholder="New group" aria-label="New group name" required>
+            <button class="btn" type="submit">Add</button>
+          </form>
+        </aside>
+        <div>
+          <div class="toolbar">
+            <input id="search" type="search" placeholder="Search description or note">
+            <input id="from" type="date" aria-label="From date">
+            <input id="to" type="date" aria-label="To date">
+            <select id="direction" aria-label="Transaction direction">
+              <option value="all">All transactions</option><option value="in">Money in</option><option value="out">Money out</option>
+            </select>
+            <span id="count" class="muted"></span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Date</th><th>Description</th><th style="text-align:right">Debit</th><th style="text-align:right">Credit</th><th style="text-align:right">Balance</th><th>Group</th></tr></thead>
+              <tbody id="rows"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+  <div id="toasts"></div>
+
+  <script>
+  (() => {
+    const KEY = 'statement-manager-v1';
+    const $ = s => document.querySelector(s);
+    const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    const rupees = n => '₹' + Math.abs(n).toLocaleString('en-IN', {minimumFractionDigits:2,maximumFractionDigits:2});
+    const dateText = s => new Date(s+'T00:00:00').toLocaleDateString('en-IN', {day:'2-digit',month:'short',year:'numeric'});
+    let records = load();
+    let view = 'all';
+
+    function load() {
+      try {
+        const value = JSON.parse(localStorage.getItem(KEY) || '[]');
+        return Array.isArray(value) ? value.filter(r => r && r.id) : [];
+      } catch (_) { return []; }
+    }
+    function save() {
+      try { localStorage.setItem(KEY, JSON.stringify(records)); updateStorageStatus(); return true; }
+      catch (_) { toast('Browser storage is full or unavailable. Back up your data now.', 'error'); return false; }
+    }
+    function txns() { return records.filter(r => r.kind === 'transaction'); }
+    function groups() { return records.filter(r => r.kind === 'group'); }
+    function toast(message, kind='') {
+      const el = document.createElement('div'); el.className = 'toast '+kind; el.textContent = message;
+      $('#toasts').appendChild(el); setTimeout(() => el.remove(), 5000);
+    }
+    function uid(prefix) { return prefix + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2,8); }
+    function updateStorageStatus() {
+      const bytes = JSON.stringify(records).length;
+      $('#storage').textContent = `${(bytes/1024).toFixed(1)} KB saved`;
+    }
+    function parseNumber(value) {
+      if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+      let s = String(value ?? '').trim();
+      if (!s) return null;
+      const negative = /^\(.*\)$/.test(s) || /dr$/i.test(s) || /^-/.test(s);
+      s = s.replace(/[₹,\s()]/g,'').replace(/(cr|dr)$/i,'').replace(/^-/,'');
+      if (!/^\d+(?:\.\d+)?$/.test(s)) return null;
+      const n = Number(s); return negative ? -n : n;
+    }
+    function parseDate(value) {
+      if (value instanceof Date) return isNaN(value) ? null : value.toISOString().slice(0,10);
+      if (typeof value === 'number' && value > 20000 && value < 80000) {
+        const d = new Date(Math.round((value-25569)*864e5)); return d.toISOString().slice(0,10);
+      }
+      const s = String(value ?? '').trim();
+      let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+      if (m) return `${m[1]}-${m[2].padStart(2,'0')}-${m[3].padStart(2,'0')}`;
+      m = s.match(/^(\d{1,2})[\/.-](\d{1,2})[\/.-](\d{2,4})/);
+      if (m) { let y=Number(m[3]); if(y<100)y+=2000; return `${y}-${m[2].padStart(2,'0')}-${m[1].padStart(2,'0')}`; }
+      m = s.match(/^(\d{1,2})[-\/ ]([a-z]{3})[-\/ ](\d{2,4})/i);
+      if (m) { const months={jan:1,feb:2,mar:3,apr:4,may:5,jun:6,jul:7,aug:8,sep:9,oct:10,nov:11,dec:12}; let y=Number(m[3]); if(y<100)y+=2000; return `${y}-${String(months[m[2].toLowerCase()]||0).padStart(2,'0')}-${m[1].padStart(2,'0')}`; }
+      return null;
+    }
+    function parseSheet(buffer) {
+      if (!window.XLSX) throw new Error('Spreadsheet reader did not load. Check your internet connection.');
+      const workbook=XLSX.read(buffer,{type:'array',cellDates:true});
+      const grid=XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]],{header:1,defval:'',raw:true});
+      for(let i=0;i<Math.min(grid.length,60);i++) {
+        const cols={}; grid[i].forEach((cell,j)=>{
+          const text=String(cell).trim().toLowerCase();
+          if(/date/.test(text)&&cols.date===undefined)cols.date=j;
+          if(/narrat|description|desc|particular|detail|remark|payee/.test(text)&&cols.description===undefined)cols.description=j;
+          if(/debit|withdraw/.test(text)&&cols.debit===undefined)cols.debit=j;
+          if(/credit|deposit/.test(text)&&cols.credit===undefined)cols.credit=j;
+          if(/balance/.test(text)&&cols.balance===undefined)cols.balance=j;
+          if(/amount|amt/.test(text)&&cols.amount===undefined)cols.amount=j;
+        });
+        if(cols.date!==undefined&&(cols.amount!==undefined||cols.debit!==undefined||cols.credit!==undefined)) return grid.slice(i+1).map(row=>{
+          const date=parseDate(row[cols.date]); if(!date)return null;
+          let amount=cols.amount!==undefined?parseNumber(row[cols.amount]):null;
+          if(amount===null&&cols.debit!==undefined&&parseNumber(row[cols.debit])!==null)amount=-Math.abs(parseNumber(row[cols.debit]));
+          if(amount===null&&cols.credit!==undefined&&parseNumber(row[cols.credit])!==null)amount=Math.abs(parseNumber(row[cols.credit]));
+          if(amount===null)return null;
+          return {id:uid('txn'),kind:'transaction',date,description:String(row[cols.description??cols.date]||'(no description)').trim(),amount,balance:cols.balance!==undefined?parseNumber(row[cols.balance]):null,groupId:'',source:'statement',createdAt:new Date().toISOString()};
+        }).filter(Boolean);
+      }
+      throw new Error('Could not find a Date and Amount or Debit/Credit column.');
+    }
+    async function parsePDF(buffer) {
+      if(!window.pdfjsLib) throw new Error('PDF reader did not load. Check your internet connection.');
+      pdfjsLib.GlobalWorkerOptions.workerSrc='https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+      const pdf=await pdfjsLib.getDocument({data:new Uint8Array(buffer)}).promise;
+      const lines=[];
+      for(let p=1;p<=pdf.numPages;p++){
+        const content=await(await pdf.getPage(p)).getTextContent();
+        const items=content.items.map(i=>({text:String(i.str||'').trim(),x:i.transform[4],y:i.transform[5]})).filter(i=>i.text);
+        items.sort((a,b)=>b.y-a.y||a.x-b.x);
+        let line=[]; let lastY=null;
+        for(const item of items){if(lastY!==null&&Math.abs(lastY-item.y)>3){if(line.length)lines.push(line.join(' '));line=[];}line.push(item.text);lastY=item.y;}
+        if(line.length)lines.push(line.join(' '));
+      }
+      const rows=[];
+      for(const line of lines){
+        const dateMatch=line.match(/(\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4}|\d{4}-\d{1,2}-\d{1,2}|\d{1,2}\s+[A-Za-z]{3}\s+\d{2,4})/);
+        if(!dateMatch)continue;
+        const date=parseDate(dateMatch[1]); if(!date)continue;
+        const tail=line.slice(dateMatch.index+dateMatch[0].length).trim();
+        const amounts=[...tail.matchAll(/(?:₹)?\s*[\d,]+\.\d{2}(?:\s?(?:CR|DR))?/gi)].map(m=>m[0]);
+        if(!amounts.length)continue;
+        let amount=parseNumber(amounts[0]); if(amount===null)continue;
+        if(/\bdr\b|-$|\($/i.test(amounts[0]))amount=-Math.abs(amount); else if(/\bcr\b/i.test(amounts[0]))amount=Math.abs(amount);
+        const description=tail.replace(amounts.join(''),'').replace(/\b(?:CR|DR)\b/g,'').replace(/\s+/g,' ').trim()||'(no description)';
+        rows.push({id:uid('txn'),kind:'transaction',date,description,amount,balance:null,groupId:'',source:'statement',createdAt:new Date().toISOString()});
+      }
+      if(!rows.length)throw new Error('No readable transactions found. Scanned PDFs are not supported; download an Excel or CSV statement.');
+      return rows;
+    }
+    async function importFile(file){
+      if(!file)return;
+      const ext=file.name.split('.').pop().toLowerCase();
+      toast('Reading statement…');
+      try{
+        let incoming;
+        if(ext==='csv')incoming=await parseCSV(file);
+        else if(['xlsx','xls'].includes(ext))incoming=parseSheet(await file.arrayBuffer());
+        else if(ext==='pdf')incoming=await parsePDF(await file.arrayBuffer());
+        else throw new Error('Choose an Excel, CSV or PDF file.');
+        const known=new Set(txns().map(t=>`${t.date}|${t.description}|${t.amount}|${t.balance??''}`));
+        let added=0,duplicates=0;
+        for(const row of incoming){
+          const key=`${row.date}|${row.description}|${row.amount}|${row.balance??''}`;
+          if(known.has(key)){duplicates++;continue;}
+          records.push(row);known.add(key);added++;
+        }
+        if(!save())return;
+        toast(`Imported ${added} transaction${added===1?'':'s'}${duplicates?`; skipped ${duplicates} duplicate${duplicates===1?'':'s'}`:''}.`, 'success');
+        render();
+      }catch(error){toast(error.message||'Could not read the statement.','error');}
+    }
+    async function parseCSV(file){
+      const text=await file.text();
+      const rows=text.replace(/^\uFEFF/,'').split(/\r?\n/).filter(Boolean).map(line=>{
+        const cols=[];let value='',quoted=false;
+        for(let i=0;i<line.length;i++){const c=line[i];if(c==='\"'){if(quoted&&line[i+1]==='\"'){value+='\"';i++;}else quoted=!quoted;}else if(c===','&&!quoted){cols.push(value.trim());value='';}else value+=c;}cols.push(value.trim());return cols;
+      });
+      for(let i=0;i<Math.min(rows.length,60);i++){
+        const headers=rows[i].map(v=>v.toLowerCase());
+        const date=headers.findIndex(v=>/date/.test(v));
+        const desc=headers.findIndex(v=>/narrat|description|desc|particular|detail|remark|payee/.test(v));
+        const debit=headers.findIndex(v=>/debit|withdraw/.test(v));
+        const credit=headers.findIndex(v=>/credit|deposit/.test(v));
+        const amount=headers.findIndex(v=>/amount|amt/.test(v));
+        const balance=headers.findIndex(v=>/balance/.test(v));
+        if(date>=0&&(amount>=0||debit>=0||credit>=0)){
+          return rows.slice(i+1).map(row=>{
+            const dateValue=parseDate(row[date]);if(!dateValue)return null;
+            let n=amount>=0?parseNumber(row[amount]):null;
+            if(n===null&&debit>=0&&parseNumber(row[debit])!==null)n=-Math.abs(parseNumber(row[debit]));
+            if(n===null&&credit>=0&&parseNumber(row[credit])!==null)n=Math.abs(parseNumber(row[credit]));
+            if(n===null)return null;
+            return {id:uid('txn'),kind:'transaction',date:dateValue,description:String(desc>=0?row[desc]:'(no description)').trim()||'(no description)',amount:n,balance:balance>=0?parseNumber(row[balance]):null,groupId:'',source:'statement',createdAt:new Date().toISOString()};
+          }).filter(Boolean);
+        }
+      }
+      throw new Error('Could not find Date and Amount or Debit/Credit columns in the CSV.');
+    }
+    function render(){
+      const G=groups();
+      const T=txns();
+      $('#empty').hidden=T.length>0; $('#workspace').hidden=T.length===0;
+      updateStorageStatus();
+      const search=$('#search').value.trim().toLowerCase(),from=$('#from').value,to=$('#to').value,direction=$('#direction').value;
+      let filtered=T.filter(t=>{
+        if(view==='ungrouped'&&t.groupId)return false;
+        if(view!=='all'&&view!== 'ungrouped'&&t.groupId!==view)return false;
+        if(direction==='in'&&t.amount<=0)return false;if(direction==='out'&&t.amount>=0)return false;
+        if(from&&t.date<from)return false;if(to&&t.date>to)return false;
+        if(search&&!`${t.description} ${t.note||''}`.toLowerCase().includes(search))return false;return true;
+      }).sort((a,b)=>b.date.localeCompare(a.date));
+      const inTotal=T.filter(t=>t.amount>0).reduce((s,t)=>s+t.amount,0);
+      const outTotal=T.filter(t=>t.amount<0).reduce((s,t)=>s-t.amount,0);
+      const netTotal=inTotal-outTotal;
+      $('#stats').innerHTML=`<div class="card stat">Transactions<b>${T.length}</b></div><div class="card stat">Money in<b class="in">${rupees(inTotal)}</b></div><div class="card stat">Money out<b class="out">${rupees(-outTotal)}</b></div><div class="card stat">Net<b class="${netTotal<0?'out':'in'}">${rupees(netTotal)}</b></div>`;
+      $('#groups').innerHTML=`<button class="group ${view==='all'?'active':''}" data-view="all"><span class="group-name">All transactions</span></button><button class="group ${view==='ungrouped'?'active':''}" data-view="ungrouped"><span class="group-name">Ungrouped</span></button>`+G.map(g=>`<button class="group ${view===g.id?'active':''}" data-view="${esc(g.id)}"><span class="group-name">${esc(g.name)}</span><span class="muted">${T.filter(t=>t.groupId===g.id).length}</span></button>`).join('');
+      $('#rows').innerHTML=filtered.map(t=>{
+        const options=G.map(g=>`<option value="${esc(g.id)}" ${t.groupId===g.id?'selected':''}>${esc(g.name)}</option>`).join('');
+        return `<tr><td>${esc(dateText(t.date))}</td><td class="description">${esc(t.description)}</td><td class="amount out">${t.amount<0?rupees(t.amount):''}</td><td class="amount in">${t.amount>0?rupees(t.amount):''}</td><td class="balance">${t.balance===null||t.balance===undefined?'':rupees(t.balance)}</td><td><select class="gsel" data-id="${esc(t.id)}" aria-label="Group"><option value="">No group</option>${options}</select></td></tr>`;
+      }).join('')||'<tr><td colspan="6" style="text-align:center;padding:36px">No transactions match these filters.</td></tr>';
+      $('#count').textContent=`Showing ${filtered.length} of ${T.length}`;
+    }
+    function backup(){
+      if(!records.length){toast('There is nothing to back up yet.');return;}
+      const body=JSON.stringify({app:'statement-manager',version:1,savedAt:new Date().toISOString(),records},null,2);
+      const url=URL.createObjectURL(new Blob([body],{type:'application/json'}));
+      const link=document.createElement('a');link.href=url;link.download=`statement-manager-backup-${new Date().toISOString().slice(0,10)}.json`;link.click();
+      setTimeout(()=>URL.revokeObjectURL(url),1000);toast(`Backup created with ${records.length} records.`,'success');
+    }
+    async function restore(file){
+      if(!file)return;
+      try{
+        const data=JSON.parse(await file.text());
+        const incoming=Array.isArray(data)?data:data?.records;
+        if(!Array.isArray(incoming)||incoming.some(r=>typeof r?.id!=='string'||!['transaction','group'].includes(r.kind)))throw new Error('This is not a valid Statement Manager backup.');
+        const ids=new Set(records.map(r=>r.id));const added=incoming.filter(r=>!ids.has(r.id));
+        records.push(...added);if(!save())return;toast(`Restored ${added.length} records.`,'success');render();
+      }catch(error){toast(error.message||'Could not restore that backup.','error');}
+    }
+
+    $('#importBtn').onclick=$('#chooseBtn').onclick=()=>$('#fileInput').click();
+    $('#backupBtn').onclick=backup;$('#restoreBtn').onclick=()=>$('#restoreInput').click();
+    $('#fileInput').onchange=e=>{importFile(e.target.files[0]);e.target.value='';};
+    $('#restoreInput').onchange=e=>{restore(e.target.files[0]);e.target.value='';};
+    $('#groupForm').onsubmit=e=>{
+      e.preventDefault();const input=$('#groupName'),name=input.value.trim();if(!name)return;
+      if(groups().some(g=>g.name.toLowerCase()===name.toLowerCase())){toast('That group already exists.','error');return;}
+      records.push({id:uid('group'),kind:'group',name,createdAt:new Date().toISOString()});save();input.value='';render();
+    };
+    $('#groups').onclick=e=>{const button=e.target.closest('[data-view]');if(button){view=button.dataset.view;render();}};
+    $('#rows').onchange=e=>{if(!e.target.matches('.gsel'))return;const row=txns().find(t=>t.id===e.target.dataset.id);if(row){row.groupId=e.target.value;save();render();}};
+    for(const id of ['search','from','to','direction'])$('#'+id).oninput=render;
+    for(const event of ['dragenter','dragover'])window.addEventListener(event,e=>{if([...e.dataTransfer.types].includes('Files')){e.preventDefault();$('#dropZone').classList.add('dragging');}});
+    window.addEventListener('dragleave',()=>$('#dropZone').classList.remove('dragging'));
+    window.addEventListener('drop',e=>{if(![...e.dataTransfer.types].includes('Files'))return;e.preventDefault();$('#dropZone').classList.remove('dragging');importFile(e.dataTransfer.files[0]);});
+    updateStorageStatus();render();
+  })();
+  </script>
+</body>
+</html>
