@@ -29,6 +29,10 @@
     .toolbar { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:12px; }
     .toolbar input,.toolbar select { height:36px; border:1px solid var(--line); border-radius:8px; background:#fff; padding:0 10px; }
     #search { flex:1 1 220px; }
+    .filter-row { display:flex; align-items:end; gap:10px; flex-wrap:wrap; margin:0 0 12px; padding:12px; border:1px solid var(--line); border-radius:10px; background:#fff; }
+    .filter-field { display:grid; gap:4px; color:var(--muted); font-size:12px; }
+    .filter-field input { width:160px; height:36px; border:1px solid var(--line); border-radius:8px; background:#fff; padding:0 10px; color:var(--ink); font-size:14px; }
+    .filter-field input[type="number"] { width:135px; }
     .remark { width:min(220px,100%); height:32px; border:1px solid transparent; border-radius:6px; background:transparent; padding:0 7px; }
     .remark:hover,.remark:focus { border-color:var(--line); background:#fff; }
     .layout { display:grid; grid-template-columns:230px minmax(0,1fr); gap:16px; }
@@ -94,12 +98,17 @@
             <select id="financialYear" aria-label="Financial year">
               <option value="all">All financial years</option>
             </select>
-            <input id="from" type="date" aria-label="From date">
-            <input id="to" type="date" aria-label="To date">
             <select id="direction" aria-label="Transaction direction">
               <option value="all">All transactions</option><option value="in">Money in</option><option value="out">Money out</option>
             </select>
             <span id="count" class="muted"></span>
+          </div>
+          <div class="filter-row" aria-label="Transaction filters">
+            <label class="filter-field">Date from<input id="from" type="date" aria-label="Date from"></label>
+            <label class="filter-field">Date to<input id="to" type="date" aria-label="Date to"></label>
+            <label class="filter-field">Minimum amount (₹)<input id="minAmount" type="number" min="0" step="0.01" inputmode="decimal" placeholder="No minimum" aria-label="Minimum transaction amount"></label>
+            <label class="filter-field">Maximum amount (₹)<input id="maxAmount" type="number" min="0" step="0.01" inputmode="decimal" placeholder="No maximum" aria-label="Maximum transaction amount"></label>
+            <button class="btn" id="clearFilters" type="button">Clear filters</button>
           </div>
           <div class="table-wrap">
             <table>
@@ -296,23 +305,27 @@
       fySelect.value=financialYear;
       const yearTransactions=T.filter(t=>financialYear==='all'||fyOf(t.date)===financialYear);
       const search=$('#search').value.trim().toLowerCase(),from=$('#from').value,to=$('#to').value,direction=$('#direction').value;
+      const minAmount=$('#minAmount').value===''?null:Number($('#minAmount').value);
+      const maxAmount=$('#maxAmount').value===''?null:Number($('#maxAmount').value);
       let filtered=yearTransactions.filter(t=>{
         if(view==='ungrouped'&&t.groupId)return false;
         if(view!=='all'&&view!== 'ungrouped'&&t.groupId!==view)return false;
         if(direction==='in'&&t.amount<=0)return false;if(direction==='out'&&t.amount>=0)return false;
         if(from&&t.date<from)return false;if(to&&t.date>to)return false;
+        if(minAmount!==null&&Math.abs(t.amount)<minAmount)return false;
+        if(maxAmount!==null&&Math.abs(t.amount)>maxAmount)return false;
         if(search&&!`${t.description} ${t.note||''}`.toLowerCase().includes(search))return false;return true;
       }).sort((a,b)=>b.date.localeCompare(a.date));
-      const inTotal=yearTransactions.filter(t=>t.amount>0).reduce((s,t)=>s+t.amount,0);
-      const outTotal=yearTransactions.filter(t=>t.amount<0).reduce((s,t)=>s-t.amount,0);
+      const inTotal=filtered.filter(t=>t.amount>0).reduce((s,t)=>s+t.amount,0);
+      const outTotal=filtered.filter(t=>t.amount<0).reduce((s,t)=>s-t.amount,0);
       const netTotal=inTotal-outTotal;
-      $('#stats').innerHTML=`<div class="card stat">Transactions<b>${yearTransactions.length}</b></div><div class="card stat">Money in<b class="in">${rupees(inTotal)}</b></div><div class="card stat">Money out<b class="out">${rupees(-outTotal)}</b></div><div class="card stat">Net<b class="${netTotal<0?'out':'in'}">${rupees(netTotal)}</b></div>`;
+      $('#stats').innerHTML=`<div class="card stat">Transactions<b>${filtered.length}</b></div><div class="card stat">Money in<b class="in">${rupees(inTotal)}</b></div><div class="card stat">Money out<b class="out">${rupees(-outTotal)}</b></div><div class="card stat">Net<b class="${netTotal<0?'out':'in'}">${rupees(netTotal)}</b></div>`;
       $('#groups').innerHTML=`<button class="group ${view==='all'?'active':''}" data-view="all"><span class="group-name">All transactions</span></button><button class="group ${view==='ungrouped'?'active':''}" data-view="ungrouped"><span class="group-name">Ungrouped</span></button>`+G.map(g=>`<button class="group ${view===g.id?'active':''}" data-view="${esc(g.id)}"><span class="group-name">${esc(g.name)}</span><span class="muted">${yearTransactions.filter(t=>t.groupId===g.id).length}</span></button>`).join('');
       $('#rows').innerHTML=filtered.map(t=>{
         const options=G.map(g=>`<option value="${esc(g.id)}" ${t.groupId===g.id?'selected':''}>${esc(g.name)}</option>`).join('');
         return `<tr><td>${esc(dateText(t.date))}</td><td class="description">${esc(t.description)}</td><td class="amount out">${t.amount<0?rupees(t.amount):''}</td><td class="amount in">${t.amount>0?rupees(t.amount):''}</td><td class="balance">${t.balance===null||t.balance===undefined?'':rupees(t.balance)}</td><td><select class="gsel" data-id="${esc(t.id)}" aria-label="Group"><option value="">No group</option>${options}</select></td><td><input class="remark" data-id="${esc(t.id)}" value="${esc(t.note||'')}" maxlength="200" placeholder="Add remark" aria-label="Remark"></td></tr>`;
       }).join('')||'<tr><td colspan="7" style="text-align:center;padding:36px">No transactions match these filters.</td></tr>';
-      $('#count').textContent=`Showing ${filtered.length} of ${yearTransactions.length}`;
+      $('#count').textContent=`Showing ${filtered.length} of ${yearTransactions.length} in selected year`;
     }
     function backup(){
       if(!records.length){toast('There is nothing to back up yet.');return;}
@@ -350,7 +363,16 @@
       if(e.target.matches('.remark'))row.note=e.target.value.trim();
       save();render();
     };
-    for(const id of ['search','from','to','direction'])$('#'+id).oninput=render;
+    for(const id of ['search','from','to','minAmount','maxAmount','direction'])$('#'+id).oninput=render;
+    $('#financialYear').oninput=render;
+    $('#clearFilters').onclick=()=>{
+      for(const id of ['search','from','to','minAmount','maxAmount'])$('#'+id).value='';
+      $('#direction').value='all';
+      $('#financialYear').value='all';
+      financialYear='all';
+      view='all';
+      render();
+    };
     for(const event of ['dragenter','dragover'])window.addEventListener(event,e=>{if([...e.dataTransfer.types].includes('Files')){e.preventDefault();$('#dropZone').classList.add('dragging');}});
     window.addEventListener('dragleave',()=>$('#dropZone').classList.remove('dragging'));
     window.addEventListener('drop',e=>{if(![...e.dataTransfer.types].includes('Files'))return;e.preventDefault();$('#dropZone').classList.remove('dragging');importFile(e.dataTransfer.files[0]);});
