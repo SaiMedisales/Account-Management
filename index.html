@@ -29,6 +29,8 @@
     .toolbar { display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-bottom:12px; }
     .toolbar input,.toolbar select { height:36px; border:1px solid var(--line); border-radius:8px; background:#fff; padding:0 10px; }
     #search { flex:1 1 220px; }
+    .remark { width:min(220px,100%); height:32px; border:1px solid transparent; border-radius:6px; background:transparent; padding:0 7px; }
+    .remark:hover,.remark:focus { border-color:var(--line); background:#fff; }
     .layout { display:grid; grid-template-columns:230px minmax(0,1fr); gap:16px; }
     .side { padding:12px; }.side h2 { padding:4px 6px; font-size:13px; text-transform:uppercase; color:var(--muted); }
     .group { display:flex; align-items:center; gap:8px; width:100%; border:0; border-radius:8px; background:transparent; padding:9px 8px; text-align:left; }
@@ -89,6 +91,9 @@
         <div>
           <div class="toolbar">
             <input id="search" type="search" placeholder="Search description or note">
+            <select id="financialYear" aria-label="Financial year">
+              <option value="all">All financial years</option>
+            </select>
             <input id="from" type="date" aria-label="From date">
             <input id="to" type="date" aria-label="To date">
             <select id="direction" aria-label="Transaction direction">
@@ -98,7 +103,7 @@
           </div>
           <div class="table-wrap">
             <table>
-              <thead><tr><th>Date</th><th>Description</th><th style="text-align:right">Debit</th><th style="text-align:right">Credit</th><th style="text-align:right">Balance</th><th>Group</th></tr></thead>
+              <thead><tr><th>Date</th><th>Description</th><th style="text-align:right">Debit</th><th style="text-align:right">Credit</th><th style="text-align:right">Balance</th><th>Group</th><th>Remarks</th></tr></thead>
               <tbody id="rows"></tbody>
             </table>
           </div>
@@ -117,6 +122,7 @@
     const dateText = s => new Date(s+'T00:00:00').toLocaleDateString('en-IN', {day:'2-digit',month:'short',year:'numeric'});
     let records = load();
     let view = 'all';
+    let financialYear = 'all';
 
     function load() {
       try {
@@ -130,6 +136,15 @@
     }
     function txns() { return records.filter(r => r.kind === 'transaction'); }
     function groups() { return records.filter(r => r.kind === 'group'); }
+    function fyOf(date) {
+      if (!date) return '';
+      const [year, month] = date.split('-').map(Number);
+      const start = month >= 4 ? year : year - 1;
+      return `${start}-${String(start + 1).slice(-2)}`;
+    }
+    function currentFY() {
+      return fyOf(new Date().toISOString().slice(0, 10));
+    }
     function toast(message, kind='') {
       const el = document.createElement('div'); el.className = 'toast '+kind; el.textContent = message;
       $('#toasts').appendChild(el); setTimeout(() => el.remove(), 5000);
@@ -182,7 +197,7 @@
           if(amount===null&&cols.debit!==undefined&&parseNumber(row[cols.debit])!==null)amount=-Math.abs(parseNumber(row[cols.debit]));
           if(amount===null&&cols.credit!==undefined&&parseNumber(row[cols.credit])!==null)amount=Math.abs(parseNumber(row[cols.credit]));
           if(amount===null)return null;
-          return {id:uid('txn'),kind:'transaction',date,description:String(row[cols.description??cols.date]||'(no description)').trim(),amount,balance:cols.balance!==undefined?parseNumber(row[cols.balance]):null,groupId:'',source:'statement',createdAt:new Date().toISOString()};
+          return {id:uid('txn'),kind:'transaction',date,description:String(row[cols.description??cols.date]||'(no description)').trim(),amount,balance:cols.balance!==undefined?parseNumber(row[cols.balance]):null,groupId:'',note:'',source:'statement',createdAt:new Date().toISOString()};
         }).filter(Boolean);
       }
       throw new Error('Could not find a Date and Amount or Debit/Credit column.');
@@ -211,7 +226,7 @@
         let amount=parseNumber(amounts[0]); if(amount===null)continue;
         if(/\bdr\b|-$|\($/i.test(amounts[0]))amount=-Math.abs(amount); else if(/\bcr\b/i.test(amounts[0]))amount=Math.abs(amount);
         const description=tail.replace(amounts.join(''),'').replace(/\b(?:CR|DR)\b/g,'').replace(/\s+/g,' ').trim()||'(no description)';
-        rows.push({id:uid('txn'),kind:'transaction',date,description,amount,balance:null,groupId:'',source:'statement',createdAt:new Date().toISOString()});
+        rows.push({id:uid('txn'),kind:'transaction',date,description,amount,balance:null,groupId:'',note:'',source:'statement',createdAt:new Date().toISOString()});
       }
       if(!rows.length)throw new Error('No readable transactions found. Scanned PDFs are not supported; download an Excel or CSV statement.');
       return rows;
@@ -259,7 +274,7 @@
             if(n===null&&debit>=0&&parseNumber(row[debit])!==null)n=-Math.abs(parseNumber(row[debit]));
             if(n===null&&credit>=0&&parseNumber(row[credit])!==null)n=Math.abs(parseNumber(row[credit]));
             if(n===null)return null;
-            return {id:uid('txn'),kind:'transaction',date:dateValue,description:String(desc>=0?row[desc]:'(no description)').trim()||'(no description)',amount:n,balance:balance>=0?parseNumber(row[balance]):null,groupId:'',source:'statement',createdAt:new Date().toISOString()};
+            return {id:uid('txn'),kind:'transaction',date:dateValue,description:String(desc>=0?row[desc]:'(no description)').trim()||'(no description)',amount:n,balance:balance>=0?parseNumber(row[balance]):null,groupId:'',note:'',source:'statement',createdAt:new Date().toISOString()};
           }).filter(Boolean);
         }
       }
@@ -270,24 +285,34 @@
       const T=txns();
       $('#empty').hidden=T.length>0; $('#workspace').hidden=T.length===0;
       updateStorageStatus();
+      const years=[...new Set(T.map(t=>fyOf(t.date)).filter(Boolean))].sort().reverse();
+      if(financialYear==='all'&&!$('#financialYear').dataset.initialized){
+        financialYear=years.includes(currentFY())?currentFY():years[0]||'all';
+        $('#financialYear').dataset.initialized='true';
+      }
+      if(financialYear!=='all'&&!years.includes(financialYear)&&financialYear!==currentFY())financialYear='all';
+      const fySelect=$('#financialYear');
+      fySelect.innerHTML='<option value="all">All financial years</option>'+years.map(y=>`<option value="${esc(y)}">FY ${esc(y)}</option>`).join('');
+      fySelect.value=financialYear;
+      const yearTransactions=T.filter(t=>financialYear==='all'||fyOf(t.date)===financialYear);
       const search=$('#search').value.trim().toLowerCase(),from=$('#from').value,to=$('#to').value,direction=$('#direction').value;
-      let filtered=T.filter(t=>{
+      let filtered=yearTransactions.filter(t=>{
         if(view==='ungrouped'&&t.groupId)return false;
         if(view!=='all'&&view!== 'ungrouped'&&t.groupId!==view)return false;
         if(direction==='in'&&t.amount<=0)return false;if(direction==='out'&&t.amount>=0)return false;
         if(from&&t.date<from)return false;if(to&&t.date>to)return false;
         if(search&&!`${t.description} ${t.note||''}`.toLowerCase().includes(search))return false;return true;
       }).sort((a,b)=>b.date.localeCompare(a.date));
-      const inTotal=T.filter(t=>t.amount>0).reduce((s,t)=>s+t.amount,0);
-      const outTotal=T.filter(t=>t.amount<0).reduce((s,t)=>s-t.amount,0);
+      const inTotal=yearTransactions.filter(t=>t.amount>0).reduce((s,t)=>s+t.amount,0);
+      const outTotal=yearTransactions.filter(t=>t.amount<0).reduce((s,t)=>s-t.amount,0);
       const netTotal=inTotal-outTotal;
-      $('#stats').innerHTML=`<div class="card stat">Transactions<b>${T.length}</b></div><div class="card stat">Money in<b class="in">${rupees(inTotal)}</b></div><div class="card stat">Money out<b class="out">${rupees(-outTotal)}</b></div><div class="card stat">Net<b class="${netTotal<0?'out':'in'}">${rupees(netTotal)}</b></div>`;
-      $('#groups').innerHTML=`<button class="group ${view==='all'?'active':''}" data-view="all"><span class="group-name">All transactions</span></button><button class="group ${view==='ungrouped'?'active':''}" data-view="ungrouped"><span class="group-name">Ungrouped</span></button>`+G.map(g=>`<button class="group ${view===g.id?'active':''}" data-view="${esc(g.id)}"><span class="group-name">${esc(g.name)}</span><span class="muted">${T.filter(t=>t.groupId===g.id).length}</span></button>`).join('');
+      $('#stats').innerHTML=`<div class="card stat">Transactions<b>${yearTransactions.length}</b></div><div class="card stat">Money in<b class="in">${rupees(inTotal)}</b></div><div class="card stat">Money out<b class="out">${rupees(-outTotal)}</b></div><div class="card stat">Net<b class="${netTotal<0?'out':'in'}">${rupees(netTotal)}</b></div>`;
+      $('#groups').innerHTML=`<button class="group ${view==='all'?'active':''}" data-view="all"><span class="group-name">All transactions</span></button><button class="group ${view==='ungrouped'?'active':''}" data-view="ungrouped"><span class="group-name">Ungrouped</span></button>`+G.map(g=>`<button class="group ${view===g.id?'active':''}" data-view="${esc(g.id)}"><span class="group-name">${esc(g.name)}</span><span class="muted">${yearTransactions.filter(t=>t.groupId===g.id).length}</span></button>`).join('');
       $('#rows').innerHTML=filtered.map(t=>{
         const options=G.map(g=>`<option value="${esc(g.id)}" ${t.groupId===g.id?'selected':''}>${esc(g.name)}</option>`).join('');
-        return `<tr><td>${esc(dateText(t.date))}</td><td class="description">${esc(t.description)}</td><td class="amount out">${t.amount<0?rupees(t.amount):''}</td><td class="amount in">${t.amount>0?rupees(t.amount):''}</td><td class="balance">${t.balance===null||t.balance===undefined?'':rupees(t.balance)}</td><td><select class="gsel" data-id="${esc(t.id)}" aria-label="Group"><option value="">No group</option>${options}</select></td></tr>`;
-      }).join('')||'<tr><td colspan="6" style="text-align:center;padding:36px">No transactions match these filters.</td></tr>';
-      $('#count').textContent=`Showing ${filtered.length} of ${T.length}`;
+        return `<tr><td>${esc(dateText(t.date))}</td><td class="description">${esc(t.description)}</td><td class="amount out">${t.amount<0?rupees(t.amount):''}</td><td class="amount in">${t.amount>0?rupees(t.amount):''}</td><td class="balance">${t.balance===null||t.balance===undefined?'':rupees(t.balance)}</td><td><select class="gsel" data-id="${esc(t.id)}" aria-label="Group"><option value="">No group</option>${options}</select></td><td><input class="remark" data-id="${esc(t.id)}" value="${esc(t.note||'')}" maxlength="200" placeholder="Add remark" aria-label="Remark"></td></tr>`;
+      }).join('')||'<tr><td colspan="7" style="text-align:center;padding:36px">No transactions match these filters.</td></tr>';
+      $('#count').textContent=`Showing ${filtered.length} of ${yearTransactions.length}`;
     }
     function backup(){
       if(!records.length){toast('There is nothing to back up yet.');return;}
@@ -317,7 +342,14 @@
       records.push({id:uid('group'),kind:'group',name,createdAt:new Date().toISOString()});save();input.value='';render();
     };
     $('#groups').onclick=e=>{const button=e.target.closest('[data-view]');if(button){view=button.dataset.view;render();}};
-    $('#rows').onchange=e=>{if(!e.target.matches('.gsel'))return;const row=txns().find(t=>t.id===e.target.dataset.id);if(row){row.groupId=e.target.value;save();render();}};
+    $('#financialYear').onchange=e=>{financialYear=e.target.value;render();};
+    $('#rows').onchange=e=>{
+      const row=txns().find(t=>t.id===e.target.dataset.id);
+      if(!row)return;
+      if(e.target.matches('.gsel'))row.groupId=e.target.value;
+      if(e.target.matches('.remark'))row.note=e.target.value.trim();
+      save();render();
+    };
     for(const id of ['search','from','to','direction'])$('#'+id).oninput=render;
     for(const event of ['dragenter','dragover'])window.addEventListener(event,e=>{if([...e.dataTransfer.types].includes('Files')){e.preventDefault();$('#dropZone').classList.add('dragging');}});
     window.addEventListener('dragleave',()=>$('#dropZone').classList.remove('dragging'));

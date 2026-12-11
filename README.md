@@ -10,6 +10,12 @@ A small browser application for importing, searching and grouping bank statement
 
 Scanned image-only PDFs are not supported.
 
+## Organisation
+
+- Choose a **Financial year** to show transactions for April through March. For example, `FY 2026-27` covers 1 April 2026 to 31 March 2027.
+- Add a transaction to a group from the **Group** column.
+- Add an explanation in the **Remarks** column. Remarks are searchable along with descriptions.
+
 ## Use the app
 
 Open `index.html` in a modern browser, or use GitHub Pages:
