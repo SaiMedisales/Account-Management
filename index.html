@@ -10,11 +10,12 @@
   <style>
     :root { --bg:#f4f5f2; --panel:#fff; --ink:#172033; --muted:#697386; --line:#dde1dc; --green:#08756e; --green-soft:#e7f3f1; --red:#b42318; --amber:#b54708; }
     * { box-sizing:border-box; }
-    body { margin:0; font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif; color:var(--ink); background:var(--bg); }
+    html { overflow-x:clip; }
+    body { margin:0; overflow-x:hidden; font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif; color:var(--ink); background:var(--bg); }
     button,input,select { font:inherit; }
     button { cursor:pointer; }
     [hidden] { display:none!important; }
-    header { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:18px 24px; background:var(--panel); border-bottom:1px solid var(--line); }
+    header { display:flex; align-items:center; justify-content:space-between; gap:16px; padding:18px clamp(12px,2vw,32px); background:var(--panel); border-bottom:1px solid var(--line); }
     h1 { margin:0; font-size:22px; } h2 { margin:0 0 8px; } p { margin:0; }
     .sub,.muted { color:var(--muted); }
     .actions { display:flex; gap:8px; flex-wrap:wrap; }
@@ -22,7 +23,7 @@
     .btn.primary { color:#fff; border-color:var(--green); background:var(--green); }
     .btn.danger { color:var(--red); }
     .btn:focus-visible,input:focus-visible,select:focus-visible { outline:3px solid #97cbc6; outline-offset:2px; }
-    main { max-width:1400px; margin:auto; padding:20px 24px 40px; }
+    main { width:100%; margin:0; padding:20px clamp(12px,2vw,32px) 40px; }
     .stats { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; margin-bottom:16px; }
     .card { background:var(--panel); border:1px solid var(--line); border-radius:12px; }
     .stat { padding:14px 16px; }.stat b { display:block; margin-top:4px; font-size:20px; }
